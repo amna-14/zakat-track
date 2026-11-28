@@ -71,11 +71,60 @@ const views = {
         const res = await ZT.request('/api/beneficiaries/' + encodeURIComponent(b.ref) + '/cnic');   // full CNIC only on request
         if (res.ok) { span.textContent = res.data.cnic; btn.textContent = 'Hide'; }
       };
-      return [b.ref, b.name, el('span', null, span, btn), b.city, b.need, b.status];
+      return [b.ref, b.name, el('span', null, span, btn), b.city, b.need, b.status + (b.status === 'Rejected' && b.review_note ? ': ' + b.review_note : '')];
     });
     return el('div', null,
       rows.length ? table(['Ref', 'Name', 'CNIC', 'City', 'Need', 'Status'], rows) : el('p', { class: 'note' }, 'No beneficiaries yet.'),
       el('p', { class: 'note' }, 'CNIC is masked by default and visible to your organization\'s representatives only. Donors never see it.'));
+  } },
+
+  // ---------- Administrator view (Module 1, Activity 8 - Amna) ----------
+  review: { roles: ['admin'], title: 'Verify Beneficiaries', load: async () => {
+    const box = el('div');
+    const filter = el('select', { id: 'rf' }, ...[['pending', 'Waiting for verification'], ['verified', 'Verified'], ['rejected', 'Rejected'], ['all', 'All']]
+      .map(([v, t]) => el('option', { value: v }, t)));
+    filter.value = reviewFilter;
+    filter.onchange = () => { reviewFilter = filter.value; show(); };
+    const out = el('p', { class: 'msg', role: 'alert' });
+    box.append(el('label', { for: 'rf' }, 'Show'), filter, out);
+
+    const r = await ZT.request('/api/admin/beneficiaries?status=' + encodeURIComponent(reviewFilter));
+    if (!r.ok) { box.append(message(r.data.error)); return box; }
+    if (!r.data.beneficiaries.length) { box.append(el('p', { class: 'note' }, 'No beneficiaries in this list.')); return box; }
+
+    const review = async (ref, decision, note) => {
+      const res = await ZT.request('/api/admin/beneficiaries/' + encodeURIComponent(ref) + '/review', { method: 'PATCH', body: { decision, note } });
+      if (!res.ok) { out.className = 'msg'; out.textContent = res.data.error; return; }
+      await show();
+      $('#content').prepend(message(res.data.message, true));
+    };
+    const rows = r.data.beneficiaries.map(b => {
+      const span = el('span', null, b.cnic);
+      const showBtn = el('button', { class: 'btn alt small', type: 'button', style: 'margin-left:6px' }, 'Show');
+      showBtn.onclick = async () => {
+        if (showBtn.textContent === 'Hide') { span.textContent = b.cnic; showBtn.textContent = 'Show'; return; }
+        const res = await ZT.request('/api/admin/beneficiaries/' + encodeURIComponent(b.ref) + '/cnic');
+        if (res.ok) { span.textContent = res.data.cnic; showBtn.textContent = 'Hide'; }
+      };
+      let doc = '-';
+      if (b.has_document) {
+        doc = el('button', { class: 'btn alt small', type: 'button' }, 'Download');
+        doc.onclick = () => downloadBlob('/api/admin/beneficiaries/' + encodeURIComponent(b.ref) + '/document', b.ref, out);
+      }
+      let action = b.status + (b.review_note ? ' (' + b.review_note + ')' : '');
+      if (b.status === 'Pending verification') {
+        const ok = el('button', { class: 'btn small', type: 'button' }, 'Verify');
+        ok.onclick = () => review(b.ref, 'Verified', '');
+        const note = el('input', { maxlength: '200', placeholder: 'Reason for rejecting', 'aria-label': 'Reason for rejecting ' + b.ref, style: 'margin-top:6px;padding:5px 8px' });
+        const no = el('button', { class: 'btn alt small', type: 'button', style: 'margin-left:6px' }, 'Reject');
+        no.onclick = () => review(b.ref, 'Rejected', note.value);
+        action = el('div', null, ok, no, note);
+      }
+      return [b.ref, b.organization, b.name, el('span', null, span, showBtn), b.city + ' / ' + b.need, b.reason, doc, action];
+    });
+    box.append(table(['Ref', 'Organization', 'Name', 'CNIC', 'City / Need', 'Reason', 'Document', 'Decision'], rows),
+      el('p', { class: 'note' }, 'Check the CNIC against the supporting document before verifying. Only verified beneficiaries can receive aid.'));
+    return box;
   } },
 
   distribute: { roles: ['ngo'], title: 'Record Aid Distribution', load: async () => {
@@ -106,6 +155,19 @@ const views = {
   } }
 };
 
+let reviewFilter = 'pending';
+
+// Download a protected file: it is fetched with the JWT, then saved from memory
+async function downloadBlob(url, name, out) {
+  const r = await ZT.request(url, { raw: true });
+  if (!r.ok) { out.className = 'msg'; out.textContent = r.data.error; return; }
+  const link = URL.createObjectURL(r.blob);
+  const ext = { 'application/pdf': '.pdf', 'image/png': '.png', 'image/jpeg': '.jpg' }[r.blob.type] || '';
+  const a = el('a', { href: link, download: name + '-document' + ext });
+  document.body.append(a); a.click(); a.remove();
+  setTimeout(() => URL.revokeObjectURL(link), 1000);
+}
+
 function deny() {
   const box = $('#content');
   box.textContent = '';
@@ -114,8 +176,10 @@ function deny() {
 
 const menu = {
   donor: [['donations', 'My Donations'], ['track', 'Track Donation']],
-  ngo: [['received', 'Donations Received'], ['beneficiaries', 'Beneficiaries'], ['distribute', 'Record Aid Distribution']]
+  ngo: [['received', 'Donations Received'], ['beneficiaries', 'Beneficiaries'], ['distribute', 'Record Aid Distribution']],
+  admin: [['review', 'Verify Beneficiaries']]
 };
+const ROLE_NAMES = { donor: 'Donor', ngo: 'NGO Representative', admin: 'Administrator' };
 
 let loading = 0;   // ignores slow answers when the user has already moved to another view
 async function show() {
@@ -135,13 +199,13 @@ async function show() {
 }
 
 if (user && menu[user.role]) {
-  $('#who').textContent = `Welcome, ${user.name} (${user.role === 'ngo' ? 'NGO Representative' + (user.organization ? ', ' + user.organization : '') : 'Donor'})`;
+  $('#who').textContent = `Welcome, ${user.name} (${ROLE_NAMES[user.role]}${user.organization ? ', ' + user.organization : ''})`;
   const m = $('#menu');
   m.textContent = '';
   menu[user.role].forEach(([k, t]) => m.append(el('a', { class: 'btn alt', href: '#' + k }, t)));
   if (user.role === 'donor') {
     m.append(el('a', { class: 'btn alt', href: 'track-donations.html' }, 'Donation History'), el('a', { class: 'btn', href: 'donate.html' }, 'Donate'));
-  } else {
+  } else if (user.role === 'ngo') {
     m.append(el('a', { class: 'btn', href: 'register-beneficiary.html' }, 'Register Beneficiary'));
   }
   window.onhashchange = show;
