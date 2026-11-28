@@ -3,7 +3,7 @@
 // The server checks the JWT, the NGO role, every field and the uploaded file again.
 const $ = s => document.querySelector(s);
 const user = ZT.requireLogin();
-$('#logout').onclick = () => { $('#bf').reset(); $('#rows').textContent = ''; $('#app').hidden = true; ZT.logout(); };
+$('#logout').onclick = () => { $('#bf').reset(); $('#cancelEdit').hidden = true; $('#rows').textContent = ''; $('#app').hidden = true; ZT.logout(); };
 
 // Role check for the screen (the server also refuses non-NGO users with 403)
 if (user && user.role === 'ngo') {
@@ -69,7 +69,12 @@ function start() {
         if (r.ok) { span.textContent = r.data.cnic; b.textContent = 'Hide'; }
       };
       td.append(span, b);
-      cell(tr, p.city); cell(tr, p.need); cell(tr, p.status);
+      cell(tr, p.city); cell(tr, p.need);
+      const st = cell(tr, p.status);
+      if (p.status === 'Rejected' && p.review_note) {
+        const n = document.createElement('div'); n.className = 'err'; n.textContent = 'Reason: ' + p.review_note;   // plain text only
+        st.appendChild(n);
+      }
       const dtd = cell(tr, p.has_document ? '' : '-');
       if (p.has_document) {
         const v = document.createElement('button');
@@ -77,9 +82,64 @@ function start() {
         v.onclick = () => download(p.ref);
         dtd.appendChild(v);
       }
+      // Activity 8 (Amna): edit and delete, only for records that are not verified yet (the server enforces this too)
+      const atd = cell(tr, p.status === 'Verified' ? 'Locked' : '');
+      if (p.status !== 'Verified') {
+        const e = document.createElement('button');
+        e.type = 'button'; e.className = 'btn alt small'; e.textContent = 'Edit';
+        e.onclick = () => startEdit(p);
+        const d = document.createElement('button');
+        d.type = 'button'; d.className = 'btn alt small'; d.style.marginLeft = '6px'; d.textContent = 'Delete';
+        d.onclick = () => removeBeneficiary(p, d);
+        atd.append(e, d);
+      }
       body.appendChild(tr);
     });
     $('#total').textContent = list.length;
+  }
+
+  // ---------- Activity 8 (Amna): edit and delete ----------
+  let editing = null;   // reference of the record being edited, or null when registering a new one
+
+  async function startEdit(p) {
+    const r = await ZT.request('/api/beneficiaries/' + encodeURIComponent(p.ref) + '/cnic');   // the form needs the full CNIC
+    if (!r.ok) { const m = $('#bmsg'); m.className = 'msg'; m.textContent = r.data.error; return; }
+    editing = p.ref;
+    fields.forEach(f => setErr(f, ''));
+    $('#name').value = p.name; $('#cnic').value = r.data.cnic; $('#city').value = p.city; $('#need').value = p.need;
+    $('#reason').value = p.reason || ''; $('#count').textContent = $('#reason').value.length;
+    $('#docBox').hidden = true;           // the document is not changed when editing
+    $('#formTitle').textContent = 'Edit Beneficiary ' + p.ref;
+    $('#saveBtn').textContent = 'Save Changes';
+    $('#cancelEdit').hidden = false;
+    $('#bmsg').className = 'msg ok'; $('#bmsg').textContent = 'Editing ' + p.ref + '. After saving it will be checked again by the administrator.';
+    $('#bf').scrollIntoView({ behavior: 'smooth' });
+  }
+
+  function stopEdit() {
+    editing = null;
+    $('#bf').reset(); fields.forEach(f => setErr(f, '')); setErr('doc', '');
+    $('#count').textContent = '0'; $('#docinfo').textContent = DOC_NOTE; $('#docBox').hidden = false;
+    $('#formTitle').textContent = 'Register Beneficiary';
+    $('#saveBtn').textContent = 'Register Beneficiary';
+    $('#cancelEdit').hidden = true;
+  }
+  $('#cancelEdit').onclick = () => { stopEdit(); $('#bmsg').textContent = ''; };
+
+  // First click asks for confirmation on the button itself, second click deletes
+  async function removeBeneficiary(p, btn) {
+    if (btn.dataset.confirm !== '1') {
+      btn.dataset.confirm = '1'; btn.textContent = 'Confirm delete';
+      setTimeout(() => { if (btn.isConnected) { btn.dataset.confirm = ''; btn.textContent = 'Delete'; } }, 4000);
+      return;
+    }
+    btn.disabled = true;
+    const r = await ZT.request('/api/beneficiaries/' + encodeURIComponent(p.ref), { method: 'DELETE' });
+    const m = $('#bmsg');
+    m.className = r.ok ? 'msg ok' : 'msg';
+    m.textContent = r.ok ? r.data.message : r.data.error;
+    if (editing === p.ref) stopEdit();
+    load();
   }
 
   // The document link needs the JWT, so it is fetched with the token and then saved
@@ -163,20 +223,26 @@ function start() {
     else if (reason.length > REASON_MAX) bad('reason', 'Reason must be at most ' + REASON_MAX + ' characters.');
     else if (!REASON_OK.test(reason)) bad('reason', 'Reason can contain only letters, numbers, spaces and . , - \' ( ) : ; ! ? /');
 
-    // Supporting document (optional): checked again on submit
-    const file = $('#doc').files[0];
+    // Supporting document (optional): checked again on submit (not used when editing)
+    const file = editing ? null : $('#doc').files[0];
     const docErr = checkDoc(file);
     if (docErr) bad('doc', docErr);
 
     if (!ok) { msg.textContent = 'Please fix the highlighted fields.'; return; }
 
-    // Activity 6: send the form (and the optional file) to the backend
-    const fd = new FormData();
-    fd.append('name', name); fd.append('cnic', cnic); fd.append('city', city); fd.append('need', need); fd.append('reason', reason);
-    if (file) fd.append('doc', file);
-    const btn = $('#bf button[type=submit]');
+    const btn = $('#saveBtn');
     btn.disabled = true; msg.className = 'msg ok'; msg.textContent = 'Saving...';
-    const r = await ZT.request('/api/beneficiaries', { method: 'POST', form: fd });
+    let r;
+    if (editing) {
+      // Activity 8: update an existing record (PATCH, JSON). The server checks the organization and status again.
+      r = await ZT.request('/api/beneficiaries/' + encodeURIComponent(editing), { method: 'PATCH', body: { name, cnic, city, need, reason } });
+    } else {
+      // Activity 6: send the form (and the optional file) to the backend
+      const fd = new FormData();
+      fd.append('name', name); fd.append('cnic', cnic); fd.append('city', city); fd.append('need', need); fd.append('reason', reason);
+      if (file) fd.append('doc', file);
+      r = await ZT.request('/api/beneficiaries', { method: 'POST', form: fd });
+    }
     btn.disabled = false;
     if (!r.ok) {
       // Show the server's message under each field it rejected
@@ -185,9 +251,7 @@ function start() {
       msg.className = 'msg'; msg.textContent = r.data.error;
       return;
     }
-    $('#bf').reset();
-    $('#count').textContent = '0';
-    $('#docinfo').textContent = DOC_NOTE;
+    stopEdit();
     msg.className = 'msg ok';
     msg.textContent = r.data.message;
     load();

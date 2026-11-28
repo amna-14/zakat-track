@@ -1,7 +1,7 @@
 <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>ZakatTrack | Register Beneficiary</title><link rel="stylesheet" href="style.css"><link rel="stylesheet" href="dashboard.css"></head><body>
 <header><a class="brand" href="dashboard.html"><img class="logo" src="logo.png" alt=""><span>ZakatTrack</span></a><nav><a href="dashboard.html">Dashboard</a><button id="logout" class="btn alt small">Logout</button></nav></header>
 <main>
-<h2>Register Beneficiary</h2>
+<h2 id="formTitle">Register Beneficiary</h2>
 <div id="denied" class="card denied" hidden><h3>Access Denied</h3><p>Only NGO representatives can register beneficiaries. <a href="dashboard.html">Back to dashboard</a></p></div>
 <div id="app" hidden>
 <p class="note">Register a person who needs aid. We collect only what is needed to verify them. The reason is kept for the verifier and is not shown in the list.</p>
@@ -11,13 +11,13 @@
 <label for="city">City</label><select id="city"><option value="">Select city</option><option>Faisalabad</option><option>Lahore</option><option>Karachi</option><option>Multan</option></select><p class="err" id="e-city"></p>
 <label for="need">Type of need</label><select id="need"><option value="">Select need</option><option>Food</option><option>Medical</option><option>Education</option><option>Shelter</option></select><p class="err" id="e-need"></p>
 <label for="reason">Reason for aid</label><textarea id="reason" rows="3" maxlength="200"></textarea><div class="counter"><span id="count">0</span>/200</div><p class="err" id="e-reason"></p>
-<label for="doc">Supporting document (optional)</label><input id="doc" type="file" accept=".pdf,.jpg,.jpeg,.png"><p class="note" id="docinfo">Allowed: PDF, JPG, JPEG, PNG. Maximum size: 2 MB.</p><p class="err" id="e-doc"></p>
+<div id="docBox"><label for="doc">Supporting document (optional)</label><input id="doc" type="file" accept=".pdf,.jpg,.jpeg,.png"><p class="note" id="docinfo">Allowed: PDF, JPG, JPEG, PNG. Maximum size: 2 MB.</p><p class="err" id="e-doc"></p></div>
 <p class="msg" id="bmsg" role="alert"></p>
-<button class="btn" type="submit">Register Beneficiary</button>
+<button class="btn" type="submit" id="saveBtn">Register Beneficiary</button> <button class="btn alt" type="button" id="cancelEdit" hidden>Cancel edit</button>
 </form>
 <h3 style="margin-top:28px">Registered Beneficiaries (<span id="total">0</span>)</h3>
-<table><thead><tr><th>Ref</th><th>Name</th><th>CNIC</th><th>City</th><th>Need</th><th>Status</th><th>Document</th></tr></thead><tbody id="rows"></tbody></table>
-<p class="note">CNIC is masked by default. Records are saved in the database and only representatives of your organization can see them.</p>
+<table><thead><tr><th>Ref</th><th>Name</th><th>CNIC</th><th>City</th><th>Need</th><th>Status</th><th>Document</th><th>Actions</th></tr></thead><tbody id="rows"></tbody></table>
+<p class="note">CNIC is masked by default. Records are saved in the database and only representatives of your organization can see them. New and edited records are checked by the administrator. Pending or rejected records can be edited or deleted; verified records are locked.</p>
 </div>
 </main>
 <footer>ZakatTrack | Secure Software Development semester project | Prototype only, no real payments</footer><script src="config.js"></script><script src="api.js"></script><script src="beneficiary.js"></script></body></html>
