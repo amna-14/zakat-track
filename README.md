@@ -10,7 +10,7 @@ Secure Software Development semester project. Prototype only, no real payments.
 
 ---
 
-## Run the project (Activity 6)
+## Run the project
 
 Requires **Node.js 22.13 or newer** (LTS from https://nodejs.org). Check with `node -v`.
 
@@ -28,7 +28,7 @@ Do not open the HTML files by double-clicking them, because the pages need the s
 | Command | What it does |
 |---|---|
 | `npm start` | Starts the server. The database and sample data are created on the first start. |
-| `npm test` | Runs 57 automated security tests on a temporary database (Task 6 evidence). |
+| `npm test` | Runs 114 automated functional and security tests on a temporary database (Activity 7 and Activity 8 evidence). |
 | `npm run reset-db` | Deletes the database and uploads so the next start begins fresh. |
 
 ### Demo accounts (test data only)
@@ -40,22 +40,26 @@ Do not open the HTML files by double-clicking them, because the pages need the s
 | NGO Representative | bilal@zakattrack.pk | Ngo@12345 | Noor Zakat Committee |
 | NGO Representative | hamza@zakattrack.pk | Ngo@12345 | Al-Khidmat Welfare |
 | NGO Representative | sara@zakattrack.pk | Ngo@12345 | Sehat Care Trust |
+| Administrator | admin@zakattrack.pk | Admin@12345 | - (verifies beneficiaries) |
 
 New donor accounts can be created on the **Create Account** page.
+
+An existing database from Activity 7 is upgraded automatically on the first start (records are kept, the admin account is added). To start completely fresh use `npm run reset-db`.
 
 ---
 
 ## Individual modules
 
-| | Module 1: Beneficiary Registration | Module 2: Donations |
+| | Module 1: Beneficiary Registration (Amna) | Module 2: Donations (Bilal) |
 |---|---|---|
-| Used by | NGO Representative | Donor (NGO receives and distributes) |
+| Used by | NGO Representative, Administrator (verification) | Donor (NGO receives and distributes) |
 | Frontend | `register-beneficiary.html`, `beneficiary.js`, dashboard "Beneficiaries" | `donate.html`, `track-donations.html`, `donations.js`, dashboard donor views, "Donations Received", "Record Aid Distribution" |
-| Backend | `server/routes/beneficiaries.js` | `server/routes/donations.js` |
+| Backend | `server/routes/beneficiaries.js`, `server/routes/admin.js` | `server/routes/donations.js`, `server/middleware/rateLimit.js` (login/registration limits) |
 | Table | `beneficiaries` | `donations` |
 | Insert | `POST /api/beneficiaries` (with optional file) | `POST /api/donations` |
 | Retrieve | `GET /api/beneficiaries`, `/:ref/cnic`, `/:ref/document` | `GET /api/donations/mine`, `GET /api/donations/received` |
-| Update | - | `PATCH /api/donations/:ref/status` |
+| Update | `PATCH /api/beneficiaries/:ref` (pending/rejected only), `PATCH /api/admin/beneficiaries/:ref/review` | `PATCH /api/donations/:ref/status`, `PATCH /api/donations/:ref/cancel` |
+| Delete | `DELETE /api/beneficiaries/:ref` (pending/rejected, no aid given) | - (cancel keeps the record with status Cancelled) |
 
 Both modules use the same server, database, login (`server/routes/auth.js`) and JWT middleware (`server/middleware/auth.js`).
 
@@ -89,7 +93,8 @@ Errors always look like `{ "error": "message", "fields": { "field": "message" } 
 | POST | `/api/donations` | Donor | Body: `orgId, type, amount, note?, anonymous?` | 201, 400, 401, 403 |
 | GET | `/api/donations/mine` | Donor | The logged-in donor's own donations only. | 200, 401, 403 |
 | GET | `/api/donations/received` | NGO | Donations to the representative's own organization (anonymous donors hidden). | 200, 401, 403 |
-| PATCH | `/api/donations/:ref/status` | NGO (own org) | `{ "status": "Received by NGO" }` or `{ "status": "Distributed", "beneficiaryRef": "B-001" }` | 200, 400, 401, 403, 404, 409 |
+| PATCH | `/api/donations/:ref/status` | NGO (own org) | `{ "status": "Received by NGO" }` or `{ "status": "Distributed", "beneficiaryRef": "B-001" }` (verified beneficiaries only) | 200, 400, 401, 403, 404, 409 |
+| PATCH | `/api/donations/:ref/cancel` | Donor (own) | Cancel while status is "Payment confirmed". | 200, 400, 401, 403, 404, 409 |
 
 ### Module 1: Beneficiaries
 
@@ -99,14 +104,25 @@ Errors always look like `{ "error": "message", "fields": { "field": "message" } 
 | GET | `/api/beneficiaries` | NGO (own org) | List with masked CNIC. | 200, 401, 403 |
 | GET | `/api/beneficiaries/:ref/cnic` | NGO (own org) | Full CNIC, only when asked. | 200, 401, 403, 404 |
 | GET | `/api/beneficiaries/:ref/document` | NGO (own org) | Download the supporting document. | 200, 401, 403, 404 |
+| PATCH | `/api/beneficiaries/:ref` | NGO (own org) | JSON `name, cnic, city, need, reason`. Not allowed once verified. Sends the record back for verification. | 200, 400, 401, 403, 404, 409 |
+| DELETE | `/api/beneficiaries/:ref` | NGO (own org) | Only pending/rejected records that received no aid. Also removes the file. | 200, 400, 401, 403, 404, 409 |
+
+### Module 1: Administrator verification (Activity 8)
+
+| Method | Endpoint | Access | Description | Responses |
+|---|---|---|---|---|
+| GET | `/api/admin/beneficiaries?status=pending\|verified\|rejected\|all` | Admin | All organizations, CNIC masked. | 200, 400, 401, 403 |
+| GET | `/api/admin/beneficiaries/:ref/cnic` | Admin | Full CNIC for identity check. | 200, 401, 403, 404 |
+| GET | `/api/admin/beneficiaries/:ref/document` | Admin | Supporting document. | 200, 401, 403, 404 |
+| PATCH | `/api/admin/beneficiaries/:ref/review` | Admin | `{ "decision": "Verified" }` or `{ "decision": "Rejected", "note": "reason" }` | 200, 400, 401, 403, 404, 409 |
 
 ---
 
-## Security controls (Activity 6)
+## Security controls
 
 | Requirement | Where | How |
 |---|---|---|
-| Server-side login | `routes/auth.js` | The password is checked with `bcrypt.compare` on the server. Wrong email and wrong password get the same message and take the same time. Five failed attempts in 15 minutes are blocked (429). |
+| Server-side login | `routes/auth.js` | The password is checked with `bcrypt.compare` on the server. Wrong email and wrong password get the same message and take the same time. Failed logins are limited per account+IP (5 / 15 min) and per IP (20 / 15 min); new accounts per IP (5 / hour). Blocked requests get 429 with `Retry-After` (Activity 8). |
 | Password hashing | `routes/auth.js`, `db.js` | bcrypt with cost 12. Plain-text passwords are never stored or logged. |
 | Signed JWT | `middleware/auth.js` | HS256, expires in 1 hour, issuer and audience checked. Holds only the user id and role. The secret is in `server/.env`, not in the code or on GitHub. |
 | Token verification | `middleware/auth.js` | Missing, malformed, modified, expired, wrong-secret, `alg:none` and logged-out tokens all get 401. The user is reloaded from the database on every request. |
@@ -123,9 +139,9 @@ Errors always look like `{ "error": "message", "fields": { "field": "message" } 
 
 ---
 
-## Activity 6 test evidence
+## Test evidence
 
-Run `cd server && npm test` and take a screenshot. It covers every Task 6 item:
+Run `cd server && npm test` and take a screenshot. Sections 1-7 cover Activity 7; sections 8a, 8b and 9 cover Activity 8 (module completion and final security testing). Sections 1-7:
 
 1. Successful login and JWT generation
 2. Protected endpoint with a valid token
@@ -133,6 +149,7 @@ Run `cd server && npm test` and take a screenshot. It covers every Task 6 item:
 4. Role-based restrictions (donor vs NGO, and NGO of another organization)
 5. Submit and retrieve data for Module 1 and Module 2
 6. Password hashing, SQL injection attempts, file upload rejection, safe errors and logout
+7. (Activity 8) Admin verification, beneficiary edit/delete, donation cancel, strict input types, rate limits
 
 Manual browser checks: log in as `amna` and donate, then see it in Donation History. Log in as `bilal`, mark it received, distribute it and register a beneficiary. Then log back in as `amna` and the donation shows "Distributed".
 In DevTools (F12) > Network, the login response contains the JWT, and protected requests send `Authorization: Bearer ...`.

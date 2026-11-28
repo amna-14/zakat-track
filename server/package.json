@@ -2,7 +2,7 @@
   "name": "zakattrack-server",
   "version": "1.0.0",
   "private": true,
-  "description": "ZakatTrack backend: Express + SQLite + JWT (Secure Software Development, Activity 6)",
+  "description": "ZakatTrack backend: Express + SQLite + JWT (Secure Software Development, final version - Activity 8)",
   "main": "server.js",
   "engines": { "node": ">=22.13" },
   "scripts": {

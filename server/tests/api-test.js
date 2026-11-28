@@ -1,4 +1,4 @@
-// Automated security and functionality tests for Activity 7 (backend) and Activity 8 (Module 1).
+// Automated security and functionality tests for Activity 7 (backend) and Activity 8 (final testing).
 // Run with:  npm test   (from the server folder)
 // It starts its own copy of the server on port 3999 with a temporary database,
 // so your real data is not touched.
@@ -247,6 +247,45 @@ async function main() {
     const dl = await call('GET', `/api/beneficiaries/${t3.data.ref}/document`, { token: ngo });
     check('Missing document file gives 404, not a 500 error', dl.status === 404, dl.status);
 
+    console.log('\n8b. Activity 8 - Module 2 (Bilal): cancel donation and strict input types');
+    const nd = await call('POST', '/api/donations', { token: donor, body: { orgId: noor.id, type: 'Sadaqah', amount: 700 } });
+    const cancel = await call('PATCH', `/api/donations/${nd.data.donation.ref}/cancel`, { token: donor });
+    check('Donor cancels own new donation (200)', cancel.status === 200, ok(cancel));
+    check('Status saved as "Cancelled" (record kept, not deleted)', db8.prepare('SELECT status FROM donations WHERE ref = ?').get(nd.data.donation.ref).status === 'Cancelled');
+    check('Cancelling twice is refused (409)', (await call('PATCH', `/api/donations/${nd.data.donation.ref}/cancel`, { token: donor })).status === 409);
+    check("Donor cannot cancel another donor's donation D-1005 (404)", (await call('PATCH', '/api/donations/D-1005/cancel', { token: donor })).status === 404);
+    check('Donation already received by the NGO cannot be cancelled (409)', (await call('PATCH', '/api/donations/D-1002/cancel', { token: donor })).status === 409);
+    check('NGO cannot use the donor cancel action (403)', (await call('PATCH', `/api/donations/D-1003/cancel`, { token: ngo })).status === 403);
+    check('Cancel without a token (401)', (await call('PATCH', `/api/donations/D-1003/cancel`)).status === 401);
+    check('Invalid reference format rejected (400)', (await call('PATCH', `/api/donations/1;DROP TABLE donations/cancel`, { token: donor })).status === 400);
+    check('NGO cannot mark a cancelled donation as received (409)', (await call('PATCH', `/api/donations/${nd.data.donation.ref}/status`, { token: ngo, body: { status: 'Received by NGO' } })).status === 409);
+    for (const v of [true, [noor.id], String(noor.id) + 'e0', ' ' + noor.id + ' ', { id: noor.id }]) {
+      check('orgId of unexpected type ' + JSON.stringify(v) + ' rejected (400)', (await call('POST', '/api/donations', { token: donor, body: { orgId: v, type: 'Zakat', amount: 500 } })).status === 400);
+    }
+    check('orgId as digit string still works (201)', (await call('POST', '/api/donations', { token: donor, body: { orgId: String(noor.id), type: 'Zakat', amount: 500 } })).status === 201);
+
+    console.log('\n9. Activity 8 - Final security checks (both members)');
+    const stores = await call('GET', '/api/donations/mine', { token: donor });
+    check('Donor responses contain no CNIC, password hash or email of others', !/\d{5}-\d{7}-\d|password_hash|\$2[aby]\$|usman@/.test(stores.text));
+    const hdr = await fetch(BASE + '/dashboard.html');
+    check('Pages are sent with Content-Security-Policy and X-Frame-Options', /script-src 'self'/.test(hdr.headers.get('content-security-policy') || '') && hdr.headers.get('x-frame-options') === 'DENY');
+    check('Admin token cannot be used after logout (401)', (await call('POST', '/api/auth/logout', { token: admin })).status === 200 &&
+      (await call('GET', '/api/admin/beneficiaries', { token: admin })).status === 401);
+    check('Very long email is rejected without a server error (400)', (await login('a'.repeat(5000) + '@x.com', 'Donor@1234')).status === 400);
+    check('Request body over 10 KB is rejected (413)', (await call('POST', '/api/donations', { token: donor, body: { orgId: 1, type: 'Zakat', amount: 500, note: 'a'.repeat(20000) } })).status === 413);
+
+    // Rate limits last, because they block this IP address for the rest of the run
+    let regBlocked = null;
+    for (let i = 0; i < 6 && !regBlocked; i++) {
+      const r = await call('POST', '/api/auth/register', { body: { name: 'Bot User', email: `bot${i}@spam.pk`, password: 'Bot@123456' } });
+      if (r.status === 429) regBlocked = r;
+    }
+    check('Mass registration from one IP is stopped with 429', !!regBlocked);
+    let spray = null, tries = 0;
+    for (let i = 0; i < 30 && !spray; i++) { tries++; const r = await login(`victim${i}@zakattrack.pk`, 'Guess@1234'); if (r.status === 429) spray = r; }
+    check(`Password spraying across many emails is stopped with 429 (after ${tries} tries)`, !!spray && tries <= 21);
+    check('Blocked response tells the client when to retry (Retry-After header)', spray && Number(spray.headers.get('retry-after')) > 0);
+    check('While blocked, even the correct password is refused (429)', (await login('amna@zakattrack.pk', 'Donor@1234')).status === 429);
     db8.close();
   } finally {
     server.kill();
