@@ -91,4 +91,20 @@ router.patch('/:ref/status', requireRole('ngo'), (req, res) => {
   res.json({ message: `Donation ${ref} distributed to ${b.name}.` });
 });
 
+// PATCH /api/donations/:ref/cancel  (donor only, own donation only) - Activity 8 (Bilal)
+// A donor can cancel a donation made by mistake while the NGO has not received it yet.
+// The record is kept with the status "Cancelled" (not deleted), so the history stays complete.
+router.patch('/:ref/cancel', requireRole('donor'), (req, res) => {
+  const ref = clean(req.params.ref);
+  if (!RULES.DONATION_REF.test(ref)) return res.status(400).json({ error: 'Invalid donation reference.' });
+  // donor_id = the logged-in user: another donor's reference gives 404, so it does not even reveal that it exists
+  const d = db.prepare('SELECT id, status FROM donations WHERE ref = ? AND donor_id = ?').get(ref, req.user.id);
+  if (!d) return res.status(404).json({ error: 'Donation not found.' });
+  if (d.status !== 'Payment confirmed') {
+    return res.status(409).json({ error: 'This donation can no longer be cancelled because the organization has already received it.' });
+  }
+  db.prepare("UPDATE donations SET status = 'Cancelled', updated_at = datetime('now') WHERE id = ? AND status = 'Payment confirmed'").run(d.id);
+  res.json({ message: `Donation ${ref} cancelled.` });
+});
+
 module.exports = router;
