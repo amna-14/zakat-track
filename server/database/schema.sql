@@ -13,16 +13,16 @@ CREATE TABLE IF NOT EXISTS organizations (
   verified  INTEGER NOT NULL DEFAULT 1 CHECK (verified IN (0, 1))
 );
 
--- Users: donors and NGO representatives. Passwords are stored ONLY as bcrypt hashes.
+-- Users: donors, NGO representatives and administrators. Passwords are stored ONLY as bcrypt hashes.
 CREATE TABLE IF NOT EXISTS users (
   id            INTEGER PRIMARY KEY AUTOINCREMENT,
   name          TEXT    NOT NULL,
   email         TEXT    NOT NULL UNIQUE COLLATE NOCASE,
   password_hash TEXT    NOT NULL,
-  role          TEXT    NOT NULL CHECK (role IN ('donor', 'ngo')),
+  role          TEXT    NOT NULL CHECK (role IN ('donor', 'ngo', 'admin')),   -- admin added in Activity 8
   org_id        INTEGER REFERENCES organizations(id),
   created_at    TEXT    NOT NULL DEFAULT (datetime('now')),
-  CHECK (role = 'donor' OR org_id IS NOT NULL)          -- every NGO representative belongs to an organization
+  CHECK (role <> 'ngo' OR org_id IS NOT NULL)           -- every NGO representative belongs to an organization
 );
 
 -- Module 1: beneficiaries registered by NGO representatives
@@ -38,7 +38,10 @@ CREATE TABLE IF NOT EXISTS beneficiaries (
   doc_original_name TEXT,
   doc_stored_name   TEXT,                                 -- random name on disk, never the user's file name
   status            TEXT    NOT NULL DEFAULT 'Pending verification'
-                    CHECK (status IN ('Pending verification', 'Verified')),
+                    CHECK (status IN ('Pending verification', 'Verified', 'Rejected')),
+  review_note       TEXT,                                 -- Activity 8: reason given by the administrator
+  verified_by       INTEGER REFERENCES users(id),         -- Activity 8: administrator who verified/rejected
+  verified_at       TEXT,
   created_by        INTEGER NOT NULL REFERENCES users(id),
   created_at        TEXT    NOT NULL DEFAULT (datetime('now'))
 );
@@ -69,3 +72,7 @@ CREATE TABLE IF NOT EXISTS revoked_tokens (
 CREATE INDEX IF NOT EXISTS idx_donations_donor ON donations(donor_id);
 CREATE INDEX IF NOT EXISTS idx_donations_org   ON donations(org_id);
 CREATE INDEX IF NOT EXISTS idx_benef_org       ON beneficiaries(org_id);
+CREATE INDEX IF NOT EXISTS idx_benef_status    ON beneficiaries(status);
+
+-- Schema version 2 = Activity 8 (admin role, beneficiary review)
+PRAGMA user_version = 2;

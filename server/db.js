@@ -8,8 +8,7 @@ const DB_FILE = process.env.DB_FILE || path.join(__dirname, 'data', 'zakattrack.
 fs.mkdirSync(path.dirname(DB_FILE), { recursive: true });
 
 const db = new DatabaseSync(DB_FILE);
-db.exec('PRAGMA foreign_keys = ON;');
-db.exec(fs.readFileSync(path.join(__dirname, 'database', 'schema.sql'), 'utf8'));
+const SCHEMA = fs.readFileSync(path.join(__dirname, 'database', 'schema.sql'), 'utf8');
 
 // Run several statements as one unit: all succeed or none are saved
 function transaction(fn) {
@@ -17,6 +16,36 @@ function transaction(fn) {
   try { const r = fn(); db.exec('COMMIT'); return r; }
   catch (e) { db.exec('ROLLBACK'); throw e; }
 }
+
+// Activity 8: a database made by the Activity 7 version (schema version 0/1) is upgraded in place,
+// so existing users, donations and beneficiaries are kept. SQLite cannot change a CHECK rule,
+// so the three changed tables are rebuilt and their rows copied across inside one transaction.
+function migrate() {
+  const version = db.prepare('PRAGMA user_version').get().user_version;
+  const hasTables = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'users'").get();
+  if (!hasTables || version >= 2) return;
+  db.exec('PRAGMA foreign_keys = OFF; PRAGMA legacy_alter_table = ON;');
+  try {
+    transaction(() => {
+      for (const i of ['idx_donations_donor', 'idx_donations_org', 'idx_benef_org']) db.exec(`DROP INDEX IF EXISTS ${i}`);
+      for (const t of ['users', 'beneficiaries', 'donations']) db.exec(`ALTER TABLE ${t} RENAME TO ${t}_v1`);
+      db.exec(SCHEMA);   // creates the new tables (and sets user_version = 2)
+      db.exec(`INSERT INTO users (id, name, email, password_hash, role, org_id, created_at)
+               SELECT id, name, email, password_hash, role, org_id, created_at FROM users_v1`);
+      db.exec(`INSERT INTO beneficiaries (id, ref, org_id, name, cnic, city, need, reason, doc_original_name, doc_stored_name, status, created_by, created_at)
+               SELECT id, ref, org_id, name, cnic, city, need, reason, doc_original_name, doc_stored_name, status, created_by, created_at FROM beneficiaries_v1`);
+      db.exec(`INSERT INTO donations SELECT * FROM donations_v1`);
+      for (const t of ['donations', 'beneficiaries', 'users']) db.exec(`DROP TABLE ${t}_v1`);
+    });
+    console.log('Database upgraded to the Activity 8 version (schema 2). Existing records were kept.');
+  } finally {
+    db.exec('PRAGMA legacy_alter_table = OFF; PRAGMA foreign_keys = ON;');
+  }
+}
+
+migrate();
+db.exec(SCHEMA);
+db.exec('PRAGMA foreign_keys = ON;');
 
 // First start only: add sample organizations, users and records so the app can be demonstrated
 function seedIfEmpty() {
@@ -36,6 +65,7 @@ function seedIfEmpty() {
     const bilal = user.run('Bilal', 'bilal@zakattrack.pk', hash('Ngo@12345'), 'ngo', noor).lastInsertRowid;
     user.run('Hamza', 'hamza@zakattrack.pk', hash('Ngo@12345'), 'ngo', alk);
     user.run('Sara', 'sara@zakattrack.pk', hash('Ngo@12345'), 'ngo', sehat);
+    user.run('Admin', 'admin@zakattrack.pk', hash('Admin@12345'), 'admin', null);   // Activity 8: verifies beneficiaries
 
     const ben = db.prepare(`INSERT INTO beneficiaries (ref, org_id, name, cnic, city, need, reason, status, created_by)
                             VALUES (?, ?, ?, ?, ?, ?, ?, 'Verified', ?)`);
@@ -53,5 +83,12 @@ function seedIfEmpty() {
   console.log('Database created and sample data added.');
 }
 seedIfEmpty();
+
+// Activity 8: a database upgraded from Activity 7 has no administrator yet, so add the demo one
+if (!db.prepare("SELECT 1 FROM users WHERE role = 'admin'").get()) {
+  db.prepare("INSERT INTO users (name, email, password_hash, role) VALUES ('Admin', 'admin@zakattrack.pk', ?, 'admin')")
+    .run(bcrypt.hashSync('Admin@12345', 12));
+  console.log('Administrator account added (admin@zakattrack.pk).');
+}
 
 module.exports = { db, transaction, DB_FILE };
