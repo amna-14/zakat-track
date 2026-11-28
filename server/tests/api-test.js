@@ -1,4 +1,4 @@
-// Automated security and functionality tests for Activity 6 (Task 6).
+// Automated security and functionality tests for Activity 7 (backend) and Activity 8 (Module 1).
 // Run with:  npm test   (from the server folder)
 // It starts its own copy of the server on port 3999 with a temporary database,
 // so your real data is not touched.
@@ -28,7 +28,7 @@ async function call(method, url, { token, body, form, headers = {} } = {}) {
   const res = await fetch(BASE + url, { method, headers: h, body: payload });
   const text = await res.text();
   let data = null; try { data = JSON.parse(text); } catch {}
-  return { status: res.status, data, text };
+  return { status: res.status, data, text, headers: res.headers };
 }
 const login = async (email, password) => (await call('POST', '/api/auth/login', { body: { email, password } }));
 const b64 = o => Buffer.from(JSON.stringify(o)).toString('base64url');
@@ -178,6 +178,76 @@ async function main() {
     check('Database cannot be downloaded', (await call('GET', '/server/data/zakattrack.db')).status === 404);
     check('Logout succeeds (200)', (await call('POST', '/api/auth/logout', { token: usman })).status === 200);
     check('Token no longer works after logout (401)', (await call('GET', '/api/auth/me', { token: usman })).status === 401);
+
+    // =====================================================================================
+    // ACTIVITY 8
+    // =====================================================================================
+    const db8 = new DatabaseSync(DB_FILE, { readOnly: true });
+    const adminLogin = await login('admin@zakattrack.pk', 'Admin@12345');
+    const admin = adminLogin.data && adminLogin.data.token;
+    const ok = r => (r.data && (r.data.message || r.data.error)) || r.status;
+
+    console.log('\n8a. Activity 8 - Module 1 (Amna): verification, update and delete');
+    check('Administrator logs in (200) with role admin', adminLogin.status === 200 && adminLogin.data.user.role === 'admin');
+    check('No token cannot open the admin list (401)', (await call('GET', '/api/admin/beneficiaries')).status === 401);
+    check('NGO cannot open the admin list (403)', (await call('GET', '/api/admin/beneficiaries', { token: ngo })).status === 403);
+    check('Donor cannot open the admin list (403)', (await call('GET', '/api/admin/beneficiaries', { token: donor })).status === 403);
+    check('NGO cannot verify its own beneficiary (403)', (await call('PATCH', `/api/admin/beneficiaries/${nb.data.ref}/review`, { token: ngo, body: { decision: 'Verified' } })).status === 403);
+    const pend = await call('GET', '/api/admin/beneficiaries?status=pending', { token: admin });
+    const prow = pend.data.beneficiaries.find(x => x.ref === nb.data.ref);
+    check('Admin sees the new pending beneficiary with masked CNIC and organization', !!prow && prow.cnic === '35202-*******-3' && prow.organization === 'Noor Zakat Committee');
+    check('Invalid admin filter rejected (400)', (await call('GET', '/api/admin/beneficiaries?status=<script>', { token: admin })).status === 400);
+    const recv8 = (await call('GET', '/api/donations/received', { token: ngo })).data.donations.find(x => x.status === 'Received by NGO');
+    check('Aid cannot go to a beneficiary that is still pending (400)',
+      (await call('PATCH', `/api/donations/${recv8.ref}/status`, { token: ngo, body: { status: 'Distributed', beneficiaryRef: nb.data.ref } })).status === 400);
+
+    const edited = { name: 'Ayesha Noor Khan', cnic: '35202-1111111-3', city: 'Lahore', need: 'Education', reason: 'School fees for two children, updated' };
+    const ed = await call('PATCH', `/api/beneficiaries/${nb.data.ref}`, { token: ngo, body: edited });
+    check('NGO edits its pending beneficiary (200)', ed.status === 200, ok(ed));
+    const afterEd = (await call('GET', '/api/beneficiaries', { token: ngo })).data.beneficiaries.find(x => x.ref === nb.data.ref);
+    check('Edit is saved in the database', afterEd.name === 'Ayesha Noor Khan' && afterEd.status === 'Pending verification');
+    const edBad = await call('PATCH', `/api/beneficiaries/${nb.data.ref}`, { token: ngo, body: { ...edited, name: '<img src=x>', cnic: '1' } });
+    check('Edit with invalid name and CNIC rejected (400)', edBad.status === 400 && edBad.data.fields.name && edBad.data.fields.cnic);
+    check('Edit to a CNIC used by another beneficiary rejected (409)', (await call('PATCH', `/api/beneficiaries/${nb.data.ref}`, { token: ngo, body: { ...edited, cnic: '33100-1234567-2' } })).status === 409);
+    check("Other organization's NGO cannot edit it (404)", (await call('PATCH', `/api/beneficiaries/${nb.data.ref}`, { token: ngo2, body: edited })).status === 404);
+    check("Other organization's NGO cannot delete it (404)", (await call('DELETE', `/api/beneficiaries/${nb.data.ref}`, { token: ngo2 })).status === 404);
+    check('Donor cannot delete a beneficiary (403)', (await call('DELETE', `/api/beneficiaries/${nb.data.ref}`, { token: donor })).status === 403);
+
+    check('Reject without a reason is refused (400)', (await call('PATCH', `/api/admin/beneficiaries/${nb.data.ref}/review`, { token: admin, body: { decision: 'Rejected' } })).status === 400);
+    check('Reject reason with HTML is refused (400)', (await call('PATCH', `/api/admin/beneficiaries/${nb.data.ref}/review`, { token: admin, body: { decision: 'Rejected', note: '<script>alert(1)</script>' } })).status === 400);
+    check('Unknown decision refused (400)', (await call('PATCH', `/api/admin/beneficiaries/${nb.data.ref}/review`, { token: admin, body: { decision: 'Approved' } })).status === 400);
+    const rej = await call('PATCH', `/api/admin/beneficiaries/${nb.data.ref}/review`, { token: admin, body: { decision: 'Rejected', note: 'CNIC on document is not readable' } });
+    check('Admin rejects with a reason (200)', rej.status === 200, ok(rej));
+    const ngoSees = (await call('GET', '/api/beneficiaries', { token: ngo })).data.beneficiaries.find(x => x.ref === nb.data.ref);
+    check('NGO sees "Rejected" and the reason', ngoSees.status === 'Rejected' && ngoSees.review_note === 'CNIC on document is not readable');
+    await call('PATCH', `/api/beneficiaries/${nb.data.ref}`, { token: ngo, body: edited });
+    check('Editing a rejected record sends it back for verification',
+      (await call('GET', '/api/beneficiaries', { token: ngo })).data.beneficiaries.find(x => x.ref === nb.data.ref).status === 'Pending verification');
+    check('Admin can download the supporting document (200)', (await call('GET', `/api/admin/beneficiaries/${nb.data.ref}/document`, { token: admin })).status === 200);
+    check('Admin verifies the beneficiary (200)', (await call('PATCH', `/api/admin/beneficiaries/${nb.data.ref}/review`, { token: admin, body: { decision: 'Verified' } })).status === 200);
+    check('Reviewing it again is refused (409)', (await call('PATCH', `/api/admin/beneficiaries/${nb.data.ref}/review`, { token: admin, body: { decision: 'Rejected', note: 'second try' } })).status === 409);
+    check('Verified beneficiary cannot be edited (409)', (await call('PATCH', `/api/beneficiaries/${nb.data.ref}`, { token: ngo, body: edited })).status === 409);
+    check('Verified beneficiary cannot be deleted (409)', (await call('DELETE', `/api/beneficiaries/${nb.data.ref}`, { token: ngo })).status === 409);
+    check('Newly verified beneficiary can now receive aid (200)',
+      (await call('PATCH', `/api/donations/${recv8.ref}/status`, { token: ngo, body: { status: 'Distributed', beneficiaryRef: nb.data.ref } })).status === 200);
+
+    const mk = (name, cnic, file) => { const f = new FormData(); for (const [k, v] of [['name', name], ['cnic', cnic], ['city', 'Multan'], ['need', 'Shelter'], ['reason', 'House damaged in flood']]) f.append(k, v); if (file) f.append('doc', new Blob([Buffer.from('%PDF-1.4 x')]), 'proof.pdf'); return f; };
+    const t1 = await call('POST', '/api/beneficiaries', { token: ngo, form: mk('Temp Person', '36302-5555555-1', true) });
+    const storedName = db8.prepare('SELECT doc_stored_name FROM beneficiaries WHERE ref = ?').get(t1.data.ref).doc_stored_name;
+    const del = await call('DELETE', `/api/beneficiaries/${t1.data.ref}`, { token: ngo });
+    check('NGO deletes a pending beneficiary (200)', del.status === 200, ok(del));
+    check('Deleted record is gone from the database', !db8.prepare('SELECT 1 FROM beneficiaries WHERE ref = ?').get(t1.data.ref));
+    check('Its uploaded file is also removed from disk', !fs.existsSync(path.join(TMP, 'uploads', storedName)));
+    check('Deleting it again gives 404', (await call('DELETE', `/api/beneficiaries/${t1.data.ref}`, { token: ngo })).status === 404);
+    const t2 = await call('POST', '/api/beneficiaries', { token: ngo, form: mk('Next Person', '36302-6666666-2') });
+    check('A deleted reference is never given out again', t2.status === 201 && t2.data.ref !== t1.data.ref, t1.data.ref + ' / ' + t2.data.ref);
+    const t3 = await call('POST', '/api/beneficiaries', { token: ngo, form: mk('File Gone', '36302-7777777-3', true) });
+    const gone = db8.prepare('SELECT doc_stored_name FROM beneficiaries WHERE ref = ?').get(t3.data.ref).doc_stored_name;
+    fs.rmSync(path.join(TMP, 'uploads', gone));
+    const dl = await call('GET', `/api/beneficiaries/${t3.data.ref}/document`, { token: ngo });
+    check('Missing document file gives 404, not a 500 error', dl.status === 404, dl.status);
+
+    db8.close();
   } finally {
     server.kill();
     fs.rmSync(TMP, { recursive: true, force: true });
