@@ -31,7 +31,7 @@ app.use('/api', (req, res, next) => {
     res.set({
       'Access-Control-Allow-Origin': origin,
       'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-      'Access-Control-Allow-Methods': 'GET, POST, PATCH, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, PATCH, DELETE, OPTIONS',
       'Access-Control-Max-Age': '600',
       Vary: 'Origin'
     });
@@ -51,6 +51,7 @@ app.use('/api/donations', require('./routes/donations'));          // Module 2
 const beneficiaries = require('./routes/beneficiaries');
 const { UploadError } = beneficiaries;
 app.use('/api/beneficiaries', beneficiaries);                       // Module 1
+app.use('/api/admin', require('./routes/admin'));                   // Module 1, Activity 8: administrator verification
 app.use('/api', (req, res) => res.status(404).json({ error: 'Not found.' }));
 
 // Frontend pages: serve ONLY the top-level .html/.css/.js/.png files.
