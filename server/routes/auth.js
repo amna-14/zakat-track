@@ -10,21 +10,14 @@ const BCRYPT_COST = 12;
 // Used when the email does not exist, so a wrong email takes as long as a wrong password
 const DUMMY_HASH = bcrypt.hashSync('not-a-real-password', BCRYPT_COST);
 
-// Simple login limiter: 5 failed attempts per email + IP address in 15 minutes
-const WINDOW_MS = 15 * 60 * 1000, MAX_FAILS = 5;
-const fails = new Map();
-const failKey = (req, email) => req.ip + '|' + email;
-function tooManyFails(key) {
-  const f = fails.get(key);
-  if (!f) return false;
-  if (Date.now() - f.first > WINDOW_MS) { fails.delete(key); return false; }
-  return f.count >= MAX_FAILS;
-}
-function addFail(key) {
-  const f = fails.get(key);
-  if (!f || Date.now() - f.first > WINDOW_MS) fails.set(key, { count: 1, first: Date.now() });
-  else f.count++;
-}
+// Activity 8 (Bilal): login and registration limits now live in middleware/rateLimit.js.
+// Failed logins are limited per account+IP (5 / 15 min) AND per IP (20 / 15 min);
+// new accounts are limited per IP (5 / hour).
+const { loginPerAccount, loginPerIp, registerPerIp } = require('../middleware/rateLimit');
+const tooMany = (res, limiter, key, text) => {
+  res.set('Retry-After', String(limiter.retryAfter(key)));
+  return res.status(429).json({ error: text });
+};
 
 const publicUser = u => {
   const org = u.org_id ? db.prepare('SELECT name FROM organizations WHERE id = ?').get(u.org_id) : null;
@@ -33,6 +26,7 @@ const publicUser = u => {
 
 // POST /api/auth/register  (public) - creates a DONOR account. Role cannot be chosen by the user.
 router.post('/register', async (req, res) => {
+  if (registerPerIp.blocked(req.ip)) return tooMany(res, registerPerIp, req.ip, 'Too many accounts were created from this network. Please try again later.');
   const { errors, value } = validateRegistration(req.body || {});
   if (hasErrors(errors)) return res.status(400).json({ error: Object.values(errors)[0], fields: errors });
 
@@ -41,6 +35,7 @@ router.post('/register', async (req, res) => {
   }
   const hash = await bcrypt.hash(value.password, BCRYPT_COST);   // only the hash is stored
   db.prepare("INSERT INTO users (name, email, password_hash, role) VALUES (?, ?, ?, 'donor')").run(value.name, value.email, hash);
+  registerPerIp.hit(req.ip);
   res.status(201).json({ message: 'Account created. You can now log in.' });
 });
 
@@ -49,16 +44,19 @@ router.post('/login', async (req, res) => {
   const { errors, value } = validateLogin(req.body || {});
   if (hasErrors(errors)) return res.status(400).json({ error: Object.values(errors)[0], fields: errors });
 
-  const key = failKey(req, value.email);
-  if (tooManyFails(key)) return res.status(429).json({ error: 'Too many failed attempts. Please wait 15 minutes and try again.' });
+  const key = req.ip + '|' + value.email;
+  const msg = 'Too many failed attempts. Please wait 15 minutes and try again.';
+  if (loginPerIp.blocked(req.ip)) return tooMany(res, loginPerIp, req.ip, msg);
+  if (loginPerAccount.blocked(key)) return tooMany(res, loginPerAccount, key, msg);
 
   const user = db.prepare('SELECT id, name, email, role, org_id, password_hash FROM users WHERE email = ?').get(value.email);
   const ok = await bcrypt.compare(value.password, user ? user.password_hash : DUMMY_HASH);
   if (!user || !ok) {
-    addFail(key);
+    loginPerAccount.hit(key);
+    loginPerIp.hit(req.ip);
     return res.status(401).json({ error: 'Incorrect email or password.' });   // same message for both cases
   }
-  fails.delete(key);
+  loginPerAccount.reset(key);
   res.json({ token: signToken(user), user: publicUser(user) });
 });
 
