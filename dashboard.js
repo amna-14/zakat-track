@@ -18,8 +18,25 @@ const views = {
     const r = await ZT.request('/api/donations/mine');
     if (!r.ok) return message(r.data.error);
     if (!r.data.donations.length) return el('p', { class: 'note' }, 'You have not made any donations yet. ', el('a', { href: 'donate.html' }, 'Donate now'));
-    return table(['Ref', 'Organization', 'Type', 'Amount', 'Status', 'Date'],
-      r.data.donations.map(d => [d.ref, d.organization, d.type, ZT.money(d.amount), d.status, d.date]));
+    const out = el('p', { class: 'msg', role: 'alert' });
+    // Activity 8 (Bilal): a donation can be cancelled until the NGO receives it (the server checks this again)
+    const rows = r.data.donations.map(d => {
+      let action = '';
+      if (d.status === 'Payment confirmed') {
+        action = el('button', { class: 'btn alt small', type: 'button' }, 'Cancel');
+        action.onclick = async () => {
+          if (action.dataset.confirm !== '1') { action.dataset.confirm = '1'; action.textContent = 'Confirm cancel'; return; }
+          action.disabled = true;
+          const res = await ZT.request('/api/donations/' + encodeURIComponent(d.ref) + '/cancel', { method: 'PATCH' });
+          if (!res.ok) { out.className = 'msg'; out.textContent = res.data.error; action.disabled = false; return; }
+          await show();
+          $('#content').prepend(message(res.data.message, true));
+        };
+      }
+      return [d.ref, d.organization, d.type, ZT.money(d.amount), d.status, d.date, action];
+    });
+    return el('div', null, table(['Ref', 'Organization', 'Type', 'Amount', 'Status', 'Date', ''], rows), out,
+      el('p', { class: 'note' }, 'You can cancel a donation until the organization marks it as received.'));
   } },
 
   track: { roles: ['donor'], title: 'Track Donation', load: async () => {
@@ -30,7 +47,8 @@ const views = {
     const out = el('p');
     const update = () => {
       const d = r.data.donations.find(x => x.ref === sel.value);
-      out.textContent = `${d.ref}: payment made, ${d.status.toLowerCase()}` + (d.beneficiary ? `, aid given to ${d.beneficiary}` : ', waiting for distribution');
+      out.textContent = d.status === 'Cancelled' ? `${d.ref}: cancelled by you before the organization received it.`
+        : `${d.ref}: payment made, ${d.status.toLowerCase()}` + (d.beneficiary ? `, aid given to ${d.beneficiary}` : ', waiting for distribution');
     };
     sel.onchange = update; update();
     return el('div', null, el('label', { for: 'did' }, 'Choose a donation'), sel, el('div', { class: 'card', style: 'margin-top:14px' }, out));

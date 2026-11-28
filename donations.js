@@ -37,6 +37,12 @@ async function start() {
     line(box, 'Amount', 'Rs. ' + d.amt); line(box, 'Date', d.date);
     if (d.note) line(box, 'Your message', d.note);   // shown with createTextNode, so it is never run as HTML
     const steps = document.createElement('div'); steps.className = 'steps';
+    if (d.status === 'Cancelled') {
+      const x = document.createElement('span'); x.className = 'step'; x.textContent = '✕ Cancelled'; steps.appendChild(x);
+      box.appendChild(steps);
+      line(box, 'Aid given to', 'None (cancelled)');
+      return;
+    }
     STAGES.forEach((s, i) => {
       const x = document.createElement('span');
       x.className = 'step' + (i <= STAGES.indexOf(d.status) ? ' done' : '');
@@ -45,6 +51,22 @@ async function start() {
     });
     box.appendChild(steps);
     line(box, 'Aid given to', d.to ? d.to : 'Not distributed yet');
+
+    // Activity 8 (Bilal): cancel while the NGO has not received the donation yet
+    if (d.status === 'Payment confirmed') {
+      const out = document.createElement('p'); out.className = 'msg'; out.setAttribute('role', 'alert');
+      const c = document.createElement('button'); c.type = 'button'; c.className = 'btn alt small'; c.textContent = 'Cancel this donation';
+      c.onclick = async () => {
+        if (c.dataset.confirm !== '1') { c.dataset.confirm = '1'; c.textContent = 'Click again to confirm'; return; }
+        c.disabled = true;
+        const r = await ZT.request('/api/donations/' + encodeURIComponent(d.ref) + '/cancel', { method: 'PATCH' });
+        if (!r.ok) { out.textContent = r.data.error; c.disabled = false; return; }
+        d.status = 'Cancelled';   // the server has saved the change; update this page's copy
+        apply(); showDetail(d);
+        const ok = document.createElement('p'); ok.className = 'msg ok'; ok.textContent = r.data.message; $('#detail').prepend(ok);
+      };
+      box.append(c, out);
+    }
   }
 
   function render(list) {
@@ -61,7 +83,7 @@ async function start() {
     });
     $('#none').hidden = list.length > 0;
     $('#count').textContent = `Showing ${list.length} of ${mine.length} donations`;
-    $('#sum').textContent = 'Total: Rs. ' + list.reduce((s, d) => s + d.amt, 0);
+    $('#sum').textContent = 'Total: Rs. ' + list.filter(d => d.status !== 'Cancelled').reduce((s, d) => s + d.amt, 0) + ' (cancelled donations not counted)';
   }
 
   // Interaction: search + two filters, with validation of the search text
