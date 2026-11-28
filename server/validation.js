@@ -85,7 +85,10 @@ function validateBeneficiary(body) {
 
 function validateDonation(body) {
   const errors = {};
-  const orgId = Number(body.orgId);
+  // Activity 8 (Bilal): only a whole number or a string of digits is accepted. Before this,
+  // Number() turned true, [1], "1e0" and " 1 " into 1, so unexpected types were silently accepted.
+  const orgId = (typeof body.orgId === 'number' && Number.isInteger(body.orgId)) ||
+                (typeof body.orgId === 'string' && /^\d{1,9}$/.test(body.orgId)) ? Number(body.orgId) : NaN;
   const type = clean(body.type);
   const note = clean(body.note);
   const anonymous = body.anonymous === true;
