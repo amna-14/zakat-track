@@ -57,7 +57,7 @@ CREATE TABLE IF NOT EXISTS donations (
   note           TEXT    NOT NULL DEFAULT '',
   anonymous      INTEGER NOT NULL DEFAULT 0 CHECK (anonymous IN (0, 1)),
   status         TEXT    NOT NULL DEFAULT 'Payment confirmed'
-                 CHECK (status IN ('Payment confirmed', 'Received by NGO', 'Distributed')),
+                 CHECK (status IN ('Payment confirmed', 'Received by NGO', 'Distributed', 'Cancelled')),   -- Cancelled added in Activity 8
   beneficiary_id INTEGER REFERENCES beneficiaries(id),
   created_at     TEXT    NOT NULL DEFAULT (datetime('now')),
   updated_at     TEXT    NOT NULL DEFAULT (datetime('now'))
@@ -74,5 +74,5 @@ CREATE INDEX IF NOT EXISTS idx_donations_org   ON donations(org_id);
 CREATE INDEX IF NOT EXISTS idx_benef_org       ON beneficiaries(org_id);
 CREATE INDEX IF NOT EXISTS idx_benef_status    ON beneficiaries(status);
 
--- Schema version 2 = Activity 8 (admin role, beneficiary review)
+-- Schema version 2 = Activity 8 (admin role, beneficiary review, cancelled donations)
 PRAGMA user_version = 2;
