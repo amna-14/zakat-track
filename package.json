@@ -1,0 +1,10 @@
+{
+  "name": "zakattrack",
+  "private": true,
+  "description": "Root launcher for hosting: the backend lives in the server folder",
+  "engines": { "node": ">=22.13" },
+  "scripts": {
+    "build": "cd server && npm ci --omit=dev",
+    "start": "cd server && npm start"
+  }
+}
